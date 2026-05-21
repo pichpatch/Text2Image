@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Z-Image-Turbo · Text to Image</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: ui-sans-serif, system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { margin-bottom: .25rem; }
+  .sub { color: #777; margin-bottom: 1.5rem; }
+  form { display: grid; gap: .75rem; }
+  textarea { width: 100%; min-height: 90px; padding: .6rem; font: inherit; }
+  .row { display: flex; gap: .75rem; flex-wrap: wrap; }
+  .row label { display: flex; flex-direction: column; font-size: .85rem; }
+  .row input { width: 110px; padding: .35rem; }
+  button { padding: .6rem 1rem; font-weight: 600; cursor: pointer; }
+  button[disabled] { opacity: .5; cursor: progress; }
+  #output { margin-top: 1.25rem; }
+  #output img { max-width: 100%; border-radius: 6px; box-shadow: 0 2px 12px rgba(0,0,0,.15); }
+  .status { font-size: .9rem; color: #888; margin-top: .5rem; }
+</style>
+</head>
+<body>
+  <h1>Z-Image-Turbo</h1>
+  <div class="sub">Local text-to-image · Apple Silicon (MPS)</div>
+
+  <form id="f">
+    <textarea id="prompt" placeholder="Describe the image you want">A young woman in a red silk dress walking through a bamboo forest at dawn, cinematic lighting</textarea>
+    <div class="row">
+      <label>Width <input type="number" id="width" value="1024" min="256" max="1536" step="64"></label>
+      <label>Height <input type="number" id="height" value="1024" min="256" max="1536" step="64"></label>
+      <label>Steps <input type="number" id="steps" value="9" min="4" max="20"></label>
+      <label>Seed <input type="number" id="seed" placeholder="random"></label>
+    </div>
+    <button id="go" type="submit">Generate</button>
+  </form>
+
+  <div class="status" id="status"></div>
+  <div id="output"></div>
+
+<script>
+const form = document.getElementById('f');
+const btn = document.getElementById('go');
+const out = document.getElementById('output');
+const statusEl = document.getElementById('status');
+
+function clearChildren(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  btn.disabled = true;
+  clearChildren(out);
+  const start = performance.now();
+  statusEl.textContent = 'Generating… (first run may take longer while the model warms up)';
+
+  const body = {
+    prompt: document.getElementById('prompt').value,
+    width: +document.getElementById('width').value,
+    height: +document.getElementById('height').value,
+    num_inference_steps: +document.getElementById('steps').value,
+  };
+  const seed = document.getElementById('seed').value;
+  if (seed !== '') body.seed = +seed;
+
+  try {
+    const res = await fetch('/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.src = url;
+    out.appendChild(img);
+    const secs = ((performance.now() - start) / 1000).toFixed(1);
+    statusEl.textContent = 'Done in ' + secs + 's';
+  } catch (err) {
+    statusEl.textContent = 'Error: ' + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Hit the running Text2Image server and save the generated image.
+# Usage:
+#   ./gen "a red apple on a wooden table"
+#   ./gen "anime girl in a cafe" -o cafe.png --seed 42
+#   ./gen "wide landscape, mountains" --width 1280 --height 768 --steps 9
+#   ./gen "test prompt" --no-open      # don't auto-open the result
+#
+# Starts the server automatically if it isn't running.
+
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
+HOST="${T2I_HOST:-127.0.0.1}"
+PORT="${T2I_PORT:-8000}"
+URL="http://$HOST:$PORT"
+
+# Defaults
+out="image-$(date +%Y%m%d-%H%M%S).png"
+width=1024
+height=1024
+steps=9
+seed=""
+open_after=1
+prompt=""
+
+# Parse args. First positional = prompt; flags can come anywhere.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|--out)    out="$2"; shift 2 ;;
+    --width)     width="$2"; shift 2 ;;
+    --height)    height="$2"; shift 2 ;;
+    --steps)     steps="$2"; shift 2 ;;
+    --seed)      seed="$2"; shift 2 ;;
+    --no-open)   open_after=0; shift ;;
+    -h|--help)
+      sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0 ;;
+    *)
+      if [ -z "$prompt" ]; then prompt="$1"; else prompt="$prompt $1"; fi
+      shift ;;
+  esac
+done
+
+if [ -z "$prompt" ]; then
+  echo "❌ No prompt given. Try:  ./gen \"a red apple on a wooden table\"" >&2
+  exit 1
+fi
+
+# 1. Ensure server is running. If not, launch detached and wait for /health.
+if ! curl -fs -m 1 "$URL/health" >/dev/null 2>&1; then
+  echo "🚀 Server not running — starting it..."
+  cd "$PROJECT_DIR"
+  if [ ! -x ".venv/bin/uvicorn" ]; then
+    echo "❌ .venv missing. Run ./run.sh first." >&2; exit 1
+  fi
+  nohup .venv/bin/uvicorn app:app --host "$HOST" --port "$PORT" \
+    > /tmp/text2image_server.log 2>&1 < /dev/null & disown
+
+  printf "   loading model (first start ~40s)"
+  for _ in $(seq 1 120); do
+    if curl -fs -m 1 "$URL/health" >/dev/null 2>&1; then echo " ✓"; break; fi
+    printf "."; sleep 1
+  done
+  if ! curl -fs -m 1 "$URL/health" >/dev/null 2>&1; then
+    echo " ❌ server didn't come up — see /tmp/text2image_server.log" >&2
+    exit 1
+  fi
+fi
+
+# 2. Build JSON request (Python keeps quoting safe).
+payload=$(python3 -c '
+import json, sys
+prompt, width, height, steps, seed = sys.argv[1:]
+body = {"prompt": prompt, "width": int(width), "height": int(height),
+        "num_inference_steps": int(steps)}
+if seed: body["seed"] = int(seed)
+print(json.dumps(body))
+' "$prompt" "$width" "$height" "$steps" "$seed")
+
+# 3. Generate.
+echo "🎨 \"$prompt\""
+echo "   → ${width}x${height}, ${steps} steps${seed:+, seed $seed}"
+start=$(date +%s)
+http_code=$(curl -s -o "$out" -w "%{http_code}" \
+  -X POST "$URL/generate" \
+  -H 'content-type: application/json' \
+  --data "$payload")
+end=$(date +%s)
+
+if [ "$http_code" != "200" ]; then
+  echo "❌ server returned HTTP $http_code:" >&2
+  cat "$out" >&2; echo "" >&2
+  rm -f "$out"
+  exit 1
+fi
+
+echo "✓ saved $out ($(( end - start ))s)"
+
+# 4. Open it (macOS).
+if [ "$open_after" = "1" ] && command -v open >/dev/null 2>&1; then
+  open "$out"
+fi

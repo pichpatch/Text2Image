@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Stop the Text2Image server, whether it was launched by ./run (foreground)
+# or auto-started by ./gen (background).
+# Usage: ./close            (default port 8000)
+#        PORT=9000 ./close
+
+set -euo pipefail
+
+PORT="${PORT:-8000}"
+
+stopped=0
+
+# 1. Kill anything listening on the port.
+if pids=$(lsof -ti tcp:"$PORT" 2>/dev/null); then
+  echo "🛑 killing process(es) on port $PORT: $pids"
+  echo "$pids" | xargs kill 2>/dev/null || true
+  sleep 1
+  # Force-kill any survivors.
+  if pids=$(lsof -ti tcp:"$PORT" 2>/dev/null); then
+    echo "   forcing: $pids"
+    echo "$pids" | xargs kill -9 2>/dev/null || true
+  fi
+  stopped=1
+fi
+
+# 2. Also catch any uvicorn workers that weren't bound yet (e.g. still loading).
+if pgrep -f "uvicorn app:app" >/dev/null 2>&1; then
+  echo "🛑 killing uvicorn workers..."
+  pkill -9 -f "uvicorn app:app" 2>/dev/null || true
+  stopped=1
+fi
+
+sleep 1
+
+# 3. Verify.
+if lsof -ti tcp:"$PORT" >/dev/null 2>&1 || pgrep -f "uvicorn app:app" >/dev/null 2>&1; then
+  echo "⚠️  something is still running. Try again or check:  lsof -i tcp:$PORT"
+  exit 1
+fi
+
+if [ "$stopped" = "1" ]; then
+  echo "✓ server stopped (port $PORT free)"
+else
+  echo "ℹ️  nothing was running on port $PORT"
+fi

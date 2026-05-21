@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Start the Text2Image FastAPI server on http://127.0.0.1:8000
+# Usage: ./run.sh            (defaults: host 127.0.0.1, port 8000)
+#        ./run.sh 0.0.0.0    (bind on all interfaces)
+#        PORT=9000 ./run.sh
+
+set -euo pipefail
+
+# Always run from the script's directory.
+cd "$(dirname "$0")"
+
+HOST="${1:-127.0.0.1}"
+PORT="${PORT:-8000}"
+
+# 1. Ensure venv exists
+if [ ! -x ".venv/bin/python" ]; then
+  echo "📦 .venv not found — creating with python3.13..."
+  if ! command -v python3.13 >/dev/null 2>&1; then
+    echo "❌ python3.13 not found. Install it first: brew install python@3.13"
+    exit 1
+  fi
+  python3.13 -m venv .venv
+  .venv/bin/pip install --upgrade pip
+  .venv/bin/pip install -r requirements.txt
+fi
+
+# 2. Free the port if something is already bound to it
+if lsof -ti tcp:"$PORT" >/dev/null 2>&1; then
+  echo "⚠️  Port $PORT is in use — killing existing process..."
+  lsof -ti tcp:"$PORT" | xargs kill -9 || true
+  sleep 1
+fi
+
+# 3. Activate venv and launch
+# shellcheck disable=SC1091
+source .venv/bin/activate
+
+echo "🚀 Starting Text2Image at http://$HOST:$PORT"
+echo "   Press Ctrl+C to stop."
+exec uvicorn app:app --host "$HOST" --port "$PORT" --reload
